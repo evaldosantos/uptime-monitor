@@ -1,14 +1,46 @@
 # Uptime Monitor
 
-An "Uptime Monitor"allows users to enter URLs they want monitored, and receive alerts when those resources "go down"or "come back up".
+A RESTful API that watches URLs and sends an SMS when one goes down or comes back up. It is written in plain Node.js with **no npm dependencies**: no Express, no database driver, no test framework. Everything a framework normally gives you is built by hand from Node's core modules (`http`, `https`, `url`, `fs`, `crypto`, `zlib`, `string_decoder`).
 
-- The app should be useable, so we'll include features such as user sign-up and sign-in
-- We'll also include functionality for sending an SMS alert to a user, rather than email.
+## What it does
 
-1. The API listens on a PORT and accepts incoming HTTP requests for POST, GET, PUT, DELETE and HEAD
-2. The API allows a client to connect, then create a new user, then edit and delete that user
-3. The API Allows a user to "sign in" which gies them a token that they can use for subsequent authenticated requests
-4. The API allows the user to "sign out" which invalidates their token
-5. The API allows a signed-on user to use their token to create a new "check"
-6. The API allows a signed-in user to edit or delete any of their checks
-7. In the background, workers perform all the "checks: at the appropriate times, and send alerts to the users when a check changes, its state from "up" to "down", or vice versa
+- **HTTP and HTTPS servers** sharing one request handler: parses the path, method, query string, headers and JSON payload.
+- **Router** that maps paths to handlers and returns JSON with proper status codes; a `/ping` health check and server-rendered HTML pages (`templates/`) sit beside the JSON API.
+- **Users** (`/api/users`): create, read, update and delete, with hashed passwords (HMAC-SHA256).
+- **Auth tokens** (`/api/tokens`): sign in, extend, sign out; protected routes check the token header.
+- **Checks** (`/api/checks`): a signed-in user registers URLs to monitor (protocol, method, expected status codes, timeout), limited per user.
+- **Background workers**: every minute they run each check, compare it to the last known state, and on a change send an SMS through the Twilio REST API (called with the raw `https` module).
+- **File storage**: JSON documents under `.data/` as a tiny document store; logs appended under `.logs/` and rotated daily and compressed with zlib.
+
+## Run it
+
+Requires Node.js 12 or newer.
+
+```bash
+node index.js                      # staging: HTTP on 3000
+NODE_ENV=production node index.js  # production: HTTP on 5000
+```
+
+HTTPS starts only if a certificate exists in `https/`. To create a local one:
+
+```bash
+openssl req -newkey rsa:2048 -new -nodes -x509 -days 365 -keyout https/key.pem -out https/cert.pem
+```
+
+SMS alerts need Twilio credentials in the environment:
+
+```bash
+export TWILIO_ACCOUNT_SID=... TWILIO_AUTH_TOKEN=... TWILIO_FROM_PHONE=+1...
+export HASHING_SECRET=...   # required in production
+```
+
+## Try it
+
+```bash
+# create a user
+curl -X POST localhost:3000/api/users -d '{"firstName":"Ada","lastName":"Lovelace","phone":"5551234567","password":"secret","tosAgreement":true}'
+# sign in and get a token
+curl -X POST localhost:3000/api/tokens -d '{"phone":"5551234567","password":"secret"}'
+# monitor a URL
+curl -X POST localhost:3000/api/checks -H 'token: <id>' -d '{"protocol":"https","url":"example.com","method":"get","successCodes":[200],"timeoutSeconds":3}'
+```
